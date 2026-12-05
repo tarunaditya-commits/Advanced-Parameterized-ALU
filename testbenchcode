@@ -1,0 +1,326 @@
+//============================================================
+// ADVANCED ALU SELF-CHECKING TESTBENCH
+//============================================================
+
+module tb_advanced_alu;
+
+    parameter int WIDTH = 8;
+    parameter int ADDER_TYPE = 0;
+
+    logic [WIDTH-1:0] A;
+    logic [WIDTH-1:0] B;
+
+    logic [4:0] ALU_SEL;
+
+    logic [WIDTH-1:0] RESULT;
+
+    logic ZERO;
+    logic SIGN;
+    logic CARRY;
+    logic OVERFLOW;
+
+    integer PASS_COUNT = 0;
+    integer FAIL_COUNT = 0;
+
+    //========================================================
+    // OPCODES
+    //========================================================
+
+    localparam logic [4:0] ADD     = 5'b00000;
+    localparam logic [4:0] SUB     = 5'b00001;
+    localparam logic [4:0] AND_OP  = 5'b00010;
+    localparam logic [4:0] OR_OP   = 5'b00011;
+    localparam logic [4:0] XOR_OP  = 5'b00100;
+    localparam logic [4:0] NOT_OP  = 5'b00101;
+    localparam logic [4:0] SLL     = 5'b00110;
+    localparam logic [4:0] SRL     = 5'b00111;
+    localparam logic [4:0] SRA     = 5'b01000;
+    localparam logic [4:0] ROL     = 5'b01001;
+    localparam logic [4:0] ROR     = 5'b01010;
+    localparam logic [4:0] SLT     = 5'b01011;
+    localparam logic [4:0] SLTU    = 5'b01100;
+    localparam logic [4:0] EQ      = 5'b01101;
+    localparam logic [4:0] SAT_ADD = 5'b01110;
+    localparam logic [4:0] SAT_SUB = 5'b01111;
+
+    //========================================================
+    // DUT
+    //========================================================
+
+    advanced_alu #(
+
+        .WIDTH(WIDTH),
+        .ADDER_TYPE(ADDER_TYPE),
+        .BLOCK_SIZE(4)
+
+    ) DUT (
+
+        .A(A),
+        .B(B),
+        .ALU_SEL(ALU_SEL),
+
+        .RESULT(RESULT),
+
+        .ZERO(ZERO),
+        .SIGN(SIGN),
+        .CARRY(CARRY),
+        .OVERFLOW(OVERFLOW)
+
+    );
+
+    //========================================================
+    // AUTOMATIC RESULT CHECKING
+    //========================================================
+
+    task automatic check_result(
+
+        input logic [WIDTH-1:0] test_a,
+        input logic [WIDTH-1:0] test_b,
+        input logic [4:0]       operation,
+        input logic [WIDTH-1:0] expected,
+        input string            test_name
+
+    );
+
+        begin
+
+            A = test_a;
+            B = test_b;
+            ALU_SEL = operation;
+
+            #2;
+
+            if (RESULT === expected) begin
+
+                $display("[PASS] %s | A=%h B=%h RESULT=%h",
+                         test_name, A, B, RESULT);
+
+                PASS_COUNT = PASS_COUNT + 1;
+
+            end
+
+            else begin
+
+                $display("[FAIL] %s | A=%h B=%h EXPECTED=%h ACTUAL=%h",
+                         test_name, A, B, expected, RESULT);
+
+                FAIL_COUNT = FAIL_COUNT + 1;
+
+            end
+
+        end
+
+    endtask
+
+    //========================================================
+    // MAIN TEST SEQUENCE
+    //========================================================
+
+    initial begin
+
+        $dumpfile("alu.vcd");
+        $dumpvars(0, tb_advanced_alu);
+
+        A = '0;
+        B = '0;
+        ALU_SEL = ADD;
+
+        #5;
+
+        $display("\n======================================");
+        $display(" ADVANCED PARAMETERIZED ALU TEST");
+        $display(" WIDTH      = %0d", WIDTH);
+        $display(" ADDER_TYPE = %0d", ADDER_TYPE);
+        $display("======================================\n");
+
+
+        //===============================================
+        // ARITHMETIC TESTS
+        //===============================================
+
+        check_result(10, 5, ADD, 15, "ADDITION");
+
+        check_result(20, 5, SUB, 15, "SUBTRACTION");
+
+
+        //===============================================
+        // LOGIC TESTS
+        //===============================================
+
+        check_result(
+            'hAA, 'hCC, AND_OP, 'h88, "AND");
+
+        check_result(
+            'hAA, 'hCC, OR_OP, 'hEE, "OR");
+
+        check_result(
+            'hAA, 'hCC, XOR_OP, 'h66, "XOR");
+
+        check_result(
+            'hAA, '0, NOT_OP, ~'hAA, "NOT");
+
+
+        //===============================================
+        // SHIFT TESTS
+        //===============================================
+
+        check_result(
+            8'h05, 1, SLL, 8'h0A, "SHIFT LEFT");
+
+        check_result(
+            8'h80, 1, SRL, 8'h40, "SHIFT RIGHT");
+
+        check_result(
+            8'h80, 1, SRA, 8'hC0, "ARITHMETIC SHIFT");
+
+
+        //===============================================
+        // ROTATE TESTS
+        //===============================================
+
+        check_result(
+            8'h81, 1, ROL, 8'h03, "ROTATE LEFT");
+
+        check_result(
+            8'h81, 1, ROR, 8'hC0, "ROTATE RIGHT");
+
+
+        //===============================================
+        // COMPARISON TESTS
+        //===============================================
+
+        check_result(
+            8'h05, 8'h0A, SLTU, 1, "UNSIGNED LESS THAN");
+
+        check_result(
+            8'hFF, 8'h01, SLT, 1, "SIGNED LESS THAN");
+
+        check_result(
+            8'h0A, 8'h0A, EQ, 1, "EQUALITY");
+
+
+        //===============================================
+        // SATURATION TESTS
+        //===============================================
+
+        if (WIDTH >= 8) begin
+
+            check_result(
+                {1'b0, {(WIDTH-1){1'b1}}},
+                1,
+                SAT_ADD,
+                {1'b0, {(WIDTH-1){1'b1}}},
+                "SATURATING ADD");
+
+            check_result(
+                {1'b1, {(WIDTH-1){1'b0}}},
+                1,
+                SAT_SUB,
+                {1'b1, {(WIDTH-1){1'b0}}},
+                "SATURATING SUB");
+
+        end
+
+
+        //===============================================
+        // FLAG TESTS
+        //===============================================
+
+        A = '0;
+        B = '0;
+        ALU_SEL = ADD;
+
+        #2;
+
+        if (ZERO && !SIGN) begin
+
+            $display("[PASS] ZERO FLAG");
+            PASS_COUNT = PASS_COUNT + 1;
+
+        end
+
+        else begin
+
+            $display("[FAIL] ZERO FLAG");
+            FAIL_COUNT = FAIL_COUNT + 1;
+
+        end
+
+
+        if (WIDTH == 8) begin
+
+            A = 8'h7F;
+            B = 8'h01;
+            ALU_SEL = ADD;
+
+            #2;
+
+            if (OVERFLOW && SIGN) begin
+
+                $display("[PASS] SIGNED OVERFLOW FLAG");
+                PASS_COUNT = PASS_COUNT + 1;
+
+            end
+
+            else begin
+
+                $display("[FAIL] SIGNED OVERFLOW FLAG");
+                FAIL_COUNT = FAIL_COUNT + 1;
+
+            end
+
+
+            A = 8'hFF;
+            B = 8'h01;
+            ALU_SEL = ADD;
+
+            #2;
+
+            if (CARRY) begin
+
+                $display("[PASS] CARRY FLAG");
+                PASS_COUNT = PASS_COUNT + 1;
+
+            end
+
+            else begin
+
+                $display("[FAIL] CARRY FLAG");
+                FAIL_COUNT = FAIL_COUNT + 1;
+
+            end
+
+        end
+
+
+        //===============================================
+        // FINAL REPORT
+        //===============================================
+
+        $display("\n======================================");
+        $display("       VERIFICATION SUMMARY");
+        $display("======================================");
+
+        $display("DATA WIDTH  : %0d", WIDTH);
+        $display("ADDER TYPE  : %0d", ADDER_TYPE);
+        $display("PASSED      : %0d", PASS_COUNT);
+        $display("FAILED      : %0d", FAIL_COUNT);
+        $display("TOTAL       : %0d",
+                 PASS_COUNT + FAIL_COUNT);
+
+        if (FAIL_COUNT == 0)
+
+            $display("STATUS      : ALL TESTS PASSED");
+
+        else
+
+            $display("STATUS      : VERIFICATION FAILED");
+
+        $display("======================================\n");
+
+        $finish;
+
+    end
+
+endmodule
+
