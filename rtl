@@ -1,0 +1,641 @@
+//============================================================
+// File: alu_adder.sv
+// Configurable Arithmetic Unit
+// ADDER_TYPE:
+// 0 = Ripple Carry Adder
+// 1 = Carry Lookahead Adder (block CLA)
+// 2 = Carry Select Adder (block CSLA)
+//============================================================
+
+module alu_adder #(
+    parameter int WIDTH      = 8,
+    parameter int ADDER_TYPE = 0,
+    parameter int BLOCK_SIZE = 4
+)(
+    input  logic [WIDTH-1:0] A,
+    input  logic [WIDTH-1:0] B,
+    input  logic             CIN,
+
+    output logic [WIDTH-1:0] SUM,
+    output logic             COUT
+);
+
+    localparam int NUM_BLOCKS =
+        (WIDTH + BLOCK_SIZE - 1) / BLOCK_SIZE;
+
+    generate
+
+        //====================================================
+        // 0. RIPPLE CARRY ADDER
+        //====================================================
+        if (ADDER_TYPE == 0) begin : GEN_RCA
+
+            logic [WIDTH:0] carry;
+
+            assign carry[0] = CIN;
+
+            for (genvar i = 0; i < WIDTH; i++) begin : RCA_BIT
+
+                assign SUM[i] =
+                    A[i] ^ B[i] ^ carry[i];
+
+                assign carry[i+1] =
+                    (A[i] & B[i]) |
+                    ((A[i] ^ B[i]) & carry[i]);
+
+            end
+
+            assign COUT = carry[WIDTH];
+
+        end
+
+        //====================================================
+        // 1. BLOCK CARRY LOOKAHEAD ADDER
+        //====================================================
+        else if (ADDER_TYPE == 1) begin : GEN_CLA
+
+            logic [NUM_BLOCKS:0] block_carry;
+            logic [NUM_BLOCKS-1:0] block_p;
+            logic [NUM_BLOCKS-1:0] block_g;
+
+            assign block_carry[0] = CIN;
+
+            for (genvar b = 0; b < NUM_BLOCKS; b++) begin : CLA_BLOCK
+
+                localparam int LO = b * BLOCK_SIZE;
+                localparam int BW =
+                    ((WIDTH - LO) < BLOCK_SIZE)
+                    ? (WIDTH - LO) : BLOCK_SIZE;
+
+                logic [BW:0] carry_zero;
+                logic [BW:0] carry_actual;
+
+                always_comb begin
+
+                    carry_zero[0] = 1'b0;
+                    carry_actual[0] = block_carry[b];
+
+                    for (int j = 0; j < BW; j++) begin
+
+                        // Generate group carry with CIN = 0
+                        carry_zero[j+1] =
+                            (A[LO+j] & B[LO+j]) |
+                            ((A[LO+j] ^ B[LO+j]) &
+                             carry_zero[j]);
+
+                        // Calculate actual sum
+                        SUM[LO+j] =
+                            A[LO+j] ^
+                            B[LO+j] ^
+                            carry_actual[j];
+
+                        carry_actual[j+1] =
+                            (A[LO+j] & B[LO+j]) |
+                            ((A[LO+j] ^ B[LO+j]) &
+                             carry_actual[j]);
+
+                    end
+
+                    block_g[b] = carry_zero[BW];
+
+                    block_p[b] =
+                        &(A[LO +: BW] ^ B[LO +: BW]);
+
+                    block_carry[b+1] =
+                        block_g[b] |
+                        (block_p[b] & block_carry[b]);
+
+                end
+
+            end
+
+            assign COUT = block_carry[NUM_BLOCKS];
+
+        end
+
+        //====================================================
+        // 2. BLOCK CARRY SELECT ADDER
+        //====================================================
+        else if (ADDER_TYPE == 2) begin : GEN_CSLA
+
+            logic [NUM_BLOCKS:0] block_carry;
+
+            assign block_carry[0] = CIN;
+
+            for (genvar b = 0; b < NUM_BLOCKS; b++) begin : CSLA_BLOCK
+
+                localparam int LO = b * BLOCK_SIZE;
+                localparam int BW =
+                    ((WIDTH - LO) < BLOCK_SIZE)
+                    ? (WIDTH - LO) : BLOCK_SIZE;
+
+                logic [BW:0] sum_zero;
+                logic [BW:0] sum_one;
+
+                always_comb begin
+
+                    // Candidate 1: carry input = 0
+                    sum_zero =
+                        {1'b0, A[LO +: BW]} +
+                        {1'b0, B[LO +: BW]};
+
+                    // Candidate 2: carry input = 1
+                    sum_one =
+                        {1'b0, A[LO +: BW]} +
+                        {1'b0, B[LO +: BW]} +
+                        {{BW{1'b0}}, 1'b1};
+
+                    // Select correct candidate
+                    if (block_carry[b]) begin
+
+                        SUM[LO +: BW] = sum_one[BW-1:0];
+                        block_carry[b+1] = sum_one[BW];
+
+                    end
+                    else begin
+
+                        SUM[LO +: BW] = sum_zero[BW-1:0];
+                        block_carry[b+1] = sum_zero[BW];
+
+                    end
+
+                end
+
+            end
+
+            assign COUT = block_carry[NUM_BLOCKS];
+
+        end
+
+        //====================================================
+        // INVALID ADDER CONFIGURATION
+        //====================================================
+        else begin : GEN_INVALID
+
+            assign SUM  = '0;
+            assign COUT = 1'b0;
+
+        end
+
+    endgenerate
+
+endmodule
+
+//============================================================
+// ADVANCED PARAMETERIZED ALU
+//
+// Supported widths: 8, 16, 32, 64
+//
+// ADDER_TYPE:
+// 0 = RCA
+// 1 = CLA
+// 2 = CSLA
+//
+// Operations:
+// ADD, SUB, AND, OR, XOR, NOT
+// SLL, SRL, SRA, ROL, ROR
+// SLT, SLTU, EQ
+// SAT_ADD, SAT_SUB
+//============================================================
+
+module advanced_alu #(
+
+    parameter int WIDTH = 8,
+
+    parameter int ADDER_TYPE = 0,
+
+    parameter int BLOCK_SIZE = 4
+
+)(
+
+    input logic [WIDTH-1:0] A,
+    input logic [WIDTH-1:0] B,
+
+    input logic [4:0] ALU_SEL,
+
+    output logic [WIDTH-1:0] RESULT,
+
+    output logic ZERO,
+    output logic SIGN,
+    output logic CARRY,
+    output logic OVERFLOW
+
+);
+
+    //========================================================
+    // OPCODE DEFINITIONS
+    //========================================================
+
+    localparam logic [4:0] ADD     = 5'b00000;
+    localparam logic [4:0] SUB     = 5'b00001;
+
+    localparam logic [4:0] AND_OP  = 5'b00010;
+    localparam logic [4:0] OR_OP   = 5'b00011;
+    localparam logic [4:0] XOR_OP  = 5'b00100;
+    localparam logic [4:0] NOT_OP  = 5'b00101;
+
+    localparam logic [4:0] SLL     = 5'b00110;
+    localparam logic [4:0] SRL     = 5'b00111;
+    localparam logic [4:0] SRA     = 5'b01000;
+
+    localparam logic [4:0] ROL     = 5'b01001;
+    localparam logic [4:0] ROR     = 5'b01010;
+
+    localparam logic [4:0] SLT     = 5'b01011;
+    localparam logic [4:0] SLTU    = 5'b01100;
+    localparam logic [4:0] EQ      = 5'b01101;
+
+    localparam logic [4:0] SAT_ADD = 5'b01110;
+    localparam logic [4:0] SAT_SUB = 5'b01111;
+
+
+    //========================================================
+    // INTERNAL SIGNALS
+    //========================================================
+
+    logic [WIDTH-1:0] adder_b;
+
+    logic [WIDTH-1:0] arithmetic_result;
+
+    logic arithmetic_carry;
+
+    logic arithmetic_overflow;
+
+    logic subtract_mode;
+
+    logic [WIDTH-1:0] logic_result;
+
+    integer shift_amount;
+
+    logic signed [WIDTH-1:0] signed_a;
+    logic signed [WIDTH-1:0] signed_b;
+
+    //========================================================
+    // SIGNED OPERANDS
+    //========================================================
+
+    assign signed_a = $signed(A);
+    assign signed_b = $signed(B);
+
+
+    //========================================================
+    // ARITHMETIC CONTROL
+    //========================================================
+
+    always_comb begin
+
+        subtract_mode = 1'b0;
+
+        if ((ALU_SEL == SUB) || (ALU_SEL == SAT_SUB))
+            subtract_mode = 1'b1;
+
+    end
+
+
+    //========================================================
+    // ADDER INPUT SELECTION
+    //========================================================
+
+    assign adder_b =
+        B ^ {WIDTH{subtract_mode}};
+
+
+    //========================================================
+    // CONFIGURABLE ADDER
+    //========================================================
+
+    alu_adder #(
+
+        .WIDTH(WIDTH),
+        .ADDER_TYPE(ADDER_TYPE),
+        .BLOCK_SIZE(BLOCK_SIZE)
+
+    ) ARITHMETIC_UNIT (
+
+        .A(A),
+        .B(adder_b),
+        .CIN(subtract_mode),
+
+        .SUM(arithmetic_result),
+        .COUT(arithmetic_carry)
+
+    );
+
+
+    //========================================================
+    // ARITHMETIC OVERFLOW DETECTION
+    //========================================================
+
+    always_comb begin
+
+        arithmetic_overflow = 1'b0;
+
+        if (!subtract_mode) begin
+
+            arithmetic_overflow =
+                (~(A[WIDTH-1] ^ B[WIDTH-1])) &
+                (arithmetic_result[WIDTH-1] ^ A[WIDTH-1]);
+
+        end
+
+        else begin
+
+            arithmetic_overflow =
+                (A[WIDTH-1] ^ B[WIDTH-1]) &
+                (arithmetic_result[WIDTH-1] ^ A[WIDTH-1]);
+
+        end
+
+    end
+
+
+    //========================================================
+    // SHIFT AMOUNT
+    //========================================================
+
+    always_comb begin
+
+        shift_amount = B % WIDTH;
+
+    end
+
+
+    //========================================================
+    // LOGIC UNIT
+    //========================================================
+
+    always_comb begin
+
+        logic_result = '0;
+
+        case (ALU_SEL)
+
+            AND_OP: logic_result = A & B;
+
+            OR_OP : logic_result = A | B;
+
+            XOR_OP: logic_result = A ^ B;
+
+            NOT_OP: logic_result = ~A;
+
+            default: logic_result = '0;
+
+        endcase
+
+    end
+
+
+    //========================================================
+    // MAIN ALU CONTROL AND RESULT SELECTION
+    //========================================================
+
+    always_comb begin
+
+        // Default values
+
+        RESULT   = '0;
+
+        CARRY    = 1'b0;
+
+        OVERFLOW = 1'b0;
+
+        case (ALU_SEL)
+
+            //===============================================
+            // ADDITION
+            //===============================================
+
+            ADD: begin
+
+                RESULT   = arithmetic_result;
+
+                CARRY    = arithmetic_carry;
+
+                OVERFLOW = arithmetic_overflow;
+
+            end
+
+
+            //===============================================
+            // SUBTRACTION
+            //===============================================
+
+            SUB: begin
+
+                RESULT   = arithmetic_result;
+
+                // Carry = 1 means NO borrow
+                CARRY    = arithmetic_carry;
+
+                OVERFLOW = arithmetic_overflow;
+
+            end
+
+
+            //===============================================
+            // LOGICAL OPERATIONS
+            //===============================================
+
+            AND_OP,
+            OR_OP,
+            XOR_OP,
+            NOT_OP: begin
+
+                RESULT = logic_result;
+
+            end
+
+
+            //===============================================
+            // SHIFT LEFT
+            //===============================================
+
+            SLL: begin
+
+                RESULT = A << shift_amount;
+
+            end
+
+
+            //===============================================
+            // SHIFT RIGHT LOGICAL
+            //===============================================
+
+            SRL: begin
+
+                RESULT = A >> shift_amount;
+
+            end
+
+
+            //===============================================
+            // SHIFT RIGHT ARITHMETIC
+            //===============================================
+
+            SRA: begin
+
+                RESULT = $signed(A) >>> shift_amount;
+
+            end
+
+
+            //===============================================
+            // ROTATE LEFT
+            //===============================================
+
+            ROL: begin
+
+                RESULT =
+                    (A << shift_amount) |
+                    (A >> (WIDTH - shift_amount));
+
+            end
+
+
+            //===============================================
+            // ROTATE RIGHT
+            //===============================================
+
+            ROR: begin
+
+                RESULT =
+                    (A >> shift_amount) |
+                    (A << (WIDTH - shift_amount));
+
+            end
+
+
+            //===============================================
+            // SIGNED LESS THAN
+            //===============================================
+
+            SLT: begin
+
+                RESULT = {{(WIDTH-1){1'b0}},
+                          (signed_a < signed_b)};
+
+            end
+
+
+            //===============================================
+            // UNSIGNED LESS THAN
+            //===============================================
+
+            SLTU: begin
+
+                RESULT = {{(WIDTH-1){1'b0}},
+                          (A < B)};
+
+            end
+
+
+            //===============================================
+            // EQUALITY
+            //===============================================
+
+            EQ: begin
+
+                RESULT = {{(WIDTH-1){1'b0}},
+                          (A == B)};
+
+            end
+
+
+            //===============================================
+            // SIGNED SATURATING ADDITION
+            //===============================================
+
+            SAT_ADD: begin
+
+                if (arithmetic_overflow) begin
+
+                    if (!A[WIDTH-1])
+
+                        RESULT =
+                            {1'b0, {(WIDTH-1){1'b1}}};
+
+                    else
+
+                        RESULT =
+                    {1'b1, {(WIDTH-1){1'b0}}};
+
+                end
+
+                else begin
+
+                    RESULT = arithmetic_result;
+
+                end
+
+                CARRY    = arithmetic_carry;
+
+                OVERFLOW = arithmetic_overflow;
+
+            end
+
+
+            //===============================================
+            // SIGNED SATURATING SUBTRACTION
+            //===============================================
+
+            SAT_SUB: begin
+
+                if (arithmetic_overflow) begin
+
+                    if (!A[WIDTH-1])
+
+                        RESULT =
+                            {1'b0, {(WIDTH-1){1'b1}}};
+
+                    else
+
+                        RESULT =
+                    {1'b1, {(WIDTH-1){1'b0}}};
+
+                end
+
+                else begin
+
+                    RESULT = arithmetic_result;
+
+                end
+
+                CARRY    = arithmetic_carry;
+
+                OVERFLOW = arithmetic_overflow;
+
+            end
+
+
+            //===============================================
+            // INVALID OPCODE
+            //===============================================
+
+            default: begin
+
+                RESULT   = '0;
+
+                CARRY    = 1'b0;
+
+                OVERFLOW = 1'b0;
+
+            end
+
+        endcase
+
+    end
+
+
+    //========================================================
+    // STATUS FLAG GENERATION
+    //========================================================
+
+    always_comb begin
+
+        ZERO = (RESULT == '0);
+
+        SIGN = RESULT[WIDTH-1];
+
+    end
+
+endmodule
